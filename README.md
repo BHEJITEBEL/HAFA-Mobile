@@ -29,11 +29,19 @@ Jika ada masalah lesen Android: `flutter doctor --android-licenses`.
 
 ## 2. Langkah 1 — Jalankan backend (Docker)
 
-Dalam folder `HAFA-Mobile`:
+Dalam folder `HAFA-Mobile`, **kali pertama sahaja**, jana rangkaian blockchain Hyperledger Besu (genesis + kunci validator, disimpan dalam `besu/network/`, tidak di-commit):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File besu\setup-besu.ps1
+```
+
+Kemudian:
 
 ```powershell
 docker compose up -d --build
 ```
+
+Ini menjalankan 4 container: **MongoDB**, **API**, **Besu** (blockchain QBFT persendirian, gas percuma, RPC di `127.0.0.1:8545`) dan **IPFS/Kubo** (gambar & metadata, API di `127.0.0.1:5001`, gateway di `127.0.0.1:8080`). Port Besu dan IPFS hanya boleh diakses dari PC anda — jangan dedahkannya melalui Cloudflare Tunnel.
 
 Kali pertama, 4 produk contoh dimasukkan **secara automatik** ke MongoDB (`AUTO_SEED`). Semak:
 

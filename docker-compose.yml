@@ -1,7 +1,47 @@
 # Jalankan:  docker compose up -d --build
 # Henti   :  docker compose down        (data kekal dalam volume)
-# Reset   :  docker compose down -v     (padam data + gambar yang dimuat naik)
+# Reset   :  docker compose down -v     (padam data + gambar yang dimuat naik + rantaian blockchain + IPFS!)
+#
+# Kali pertama: jana rangkaian Besu dahulu:
+#   powershell -ExecutionPolicy Bypass -File besu\setup-besu.ps1
 services:
+  # ---- Hyperledger Besu: blockchain persendirian (QBFT, 1 validator, gas percuma) ----
+  besu:
+    image: hyperledger/besu:26.12.0
+    container_name: hafa-besu
+    restart: unless-stopped
+    command:
+      - --genesis-file=/config/genesis.json
+      - --node-private-key-file=/config/node/key
+      - --data-path=/opt/besu/data
+      - --min-gas-price=0              # transaksi percuma (zeroBaseFee dalam genesis)
+      - --rpc-http-enabled
+      - --rpc-http-host=0.0.0.0
+      - --rpc-http-port=8545
+      - --rpc-http-api=ETH,NET,WEB3,QBFT,TXPOOL
+      - --host-allowlist=localhost,127.0.0.1,besu
+      - --discovery-enabled=false      # nod tunggal, tiada rakan p2p
+      - --logging=INFO
+    volumes:
+      - ./besu/network:/config:ro
+      - hafa_besu_data:/opt/besu/data
+    ports:
+      - "127.0.0.1:8545:8545"         # JSON-RPC: hanya dari PC anda (Hardhat deploy). JANGAN dedahkan ke internet.
+
+  # ---- IPFS (Kubo): simpanan gambar + metadata produk ----
+  ipfs:
+    image: ipfs/kubo:v0.43.2
+    container_name: hafa-ipfs
+    restart: unless-stopped
+    environment:
+      IPFS_PROFILE: server            # jangan imbas rangkaian tempatan (LAN)
+    volumes:
+      - hafa_ipfs_data:/data/ipfs     # data kekal walaupun container/PC dimulakan semula
+    ports:
+      - "127.0.0.1:5001:5001"         # API admin: HANYA localhost. JANGAN dedahkan ke internet.
+      - "127.0.0.1:8080:8080"         # gateway baca sahaja, untuk ujian dari PC
+
+
   mongo:
     image: mongo:7
     container_name: hafa-mongo
@@ -40,3 +80,5 @@ services:
 volumes:
   hafa_mongo_data:
   hafa_uploads:
+  hafa_besu_data:
+  hafa_ipfs_data:
