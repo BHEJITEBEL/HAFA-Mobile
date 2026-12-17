@@ -55,9 +55,9 @@ export async function ipfsHealthy() {
 }
 
 /** Ambil kandungan dari gateway tempatan (hanya kandungan yang dipin pada nod ini). */
-export async function fetchFromGateway(cid) {
+export async function fetchFromGateway(cid, timeoutMs = 20000) {
   if (!isCid(cid)) throw new IpfsError('Invalid CID');
   const base = gatewayUrl();
   if (!base) throw new IpfsError('IPFS gateway is not configured');
-  return fetch(`${base}/ipfs/${cid}`, { signal: AbortSignal.timeout(20000) });
+  return fetch(`${base}/ipfs/${cid}`, { signal: AbortSignal.timeout(timeoutMs) });
 }

@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, Wallet, ZeroHash, isError } from 'ethers';
+import { Contract, FetchRequest, JsonRpcProvider, Wallet, ZeroHash, id as keccakText, isError } from 'ethers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { abi } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'contracts', 'HAFARegistry.json'), 'utf8'));
@@ -33,12 +33,19 @@ export const chainEnabled = () =>
 export const userRef = (userId) => `0x${crypto.createHash('sha256').update(`hafa-user:${userId}`).digest('hex')}`;
 export const textHash = (text) => (text ? `0x${crypto.createHash('sha256').update(text, 'utf8').digest('hex')}` : ZeroHash);
 
+/** chainId rangkaian Besu (besu/network/genesis.json). */
+export const CHAIN_ID = Number(process.env.CHAIN_ID) || 13370;
+
 let cached; // { key, provider, wallet, contract }
 function conn() {
   const key = `${process.env.BESU_RPC_URL}|${process.env.HAFA_CONTRACT_ADDRESS}|${process.env.CHAIN_PRIVATE_KEY}`;
   if (cached?.key === key) return cached;
-  // staticNetwork: elak ethers bertanya chainId berulang kali (dan ralat semasa Besu belum hidup)
-  const provider = new JsonRpcProvider(process.env.BESU_RPC_URL, undefined, { staticNetwork: true, batchMaxCount: 1 });
+  // Rangkaian STATIK dengan chainId diberi: ethers tidak perlu "mengesan rangkaian".
+  // (Tanpa chainId, jika Besu mati semasa permintaan pertama, ethers mencuba semula
+  // selama-lamanya dan permintaan tergantung.) Had masa 15 s bagi setiap panggilan RPC.
+  const rpc = new FetchRequest(process.env.BESU_RPC_URL);
+  rpc.timeout = 15_000;
+  const provider = new JsonRpcProvider(rpc, CHAIN_ID, { staticNetwork: true, batchMaxCount: 1 });
   const wallet = new Wallet(process.env.CHAIN_PRIVATE_KEY, provider);
   const contract = new Contract(process.env.HAFA_CONTRACT_ADDRESS, abi, wallet);
   cached = { key, provider, wallet, contract };
@@ -138,6 +145,132 @@ export const chain = {
   contractAddress: () => process.env.HAFA_CONTRACT_ADDRESS,
 };
 
+// ---------------- Baca (Langkah 6: rekod blockchain + semakan tampering) ----------------
+
+/** Nama enum Status kontrak mengikut indeks. */
+export const STATUS_NAMES = ['None', 'Pending', 'Verified', 'Rejected'];
+
+/** Kunci produk di rantaian = keccak256(productId) — sama seperti _key() dalam kontrak, topik pertama setiap event. */
+export const productKey = (productId) => keccakText(productId);
+
+// Besu menghadkan eth_getLogs kepada 5000 blok setiap panggilan (--rpc-max-logs-range)
+const LOG_RANGE = Number(process.env.CHAIN_LOG_RANGE) || 5000;
+const PRODUCT_EVENTS = new Set(['ProductRegistered', 'MetadataUpdated', 'StatusChanged', 'StageRecorded', 'OwnershipTransferred']);
+
+async function read(fn) {
+  if (!chainEnabled()) throw new ChainError('Blockchain is not configured', { unavailable: true });
+  try {
+    return await fn(conn());
+  } catch (err) {
+    throw wrap(err);
+  }
+}
+
+const parseLog = (contract, log) => {
+  try {
+    return contract.interface.parseLog(log);
+  } catch {
+    return null;
+  }
+};
+
+let netInfo; // Promise<[chainIdHex, clientVersion]> — tidak berubah, disimpan sekali
+
+export const chainRead = {
+  /** Blok terkini, chainId dan versi klien Besu. */
+  network: () =>
+    read(async ({ provider }) => {
+      netInfo ??= Promise.all([
+        provider.send('eth_chainId', []),
+        provider.send('web3_clientVersion', []).catch(() => ''),
+      ]).catch((err) => {
+        netInfo = undefined;
+        throw err;
+      });
+      const [latestBlock, [chainIdHex, client]] = await Promise.all([provider.getBlockNumber(), netInfo]);
+      return { latestBlock, chainId: Number(chainIdHex), client };
+    }),
+
+  /**
+   * Keadaan produk dalam kontrak pada blok `blockTag` + keputusan verify(dataHash).
+   * Pulangkan null jika produk tidak didaftar.
+   */
+  record: (productId, dataHash, blockTag) =>
+    read(async ({ contract }) => {
+      const v = await contract.verify(productId, dataHash, { blockTag });
+      if (!v.registered) return null;
+      const p = await contract.getProduct(productId, { blockTag });
+      return {
+        hashMatches: v.hashMatches,
+        status: STATUS_NAMES[Number(p.status)],
+        stage: Number(p.stage),
+        dataHash: p.dataHash,
+        metadataCid: p.metadataCid,
+        artisanRef: p.artisanRef,
+        ownerRef: p.ownerRef,
+        transferCount: Number(p.transferCount),
+        registeredAt: new Date(Number(p.registeredAt) * 1000).toISOString(),
+        updatedAt: new Date(Number(p.updatedAt) * 1000).toISOString(),
+      };
+    }),
+
+  /**
+   * Nombor blok pendaftaran, HANYA jika txHash (petunjuk dari MongoDB) benar-benar
+   * mendaftar produk ini dalam kontrak ini. Jika tidak, null (imbas dari blok 0).
+   */
+  registrationBlock: (productId, txHash) =>
+    read(async ({ provider, contract }) => {
+      if (!/^0x[0-9a-fA-F]{64}$/.test(txHash || '')) return null;
+      const receipt = await provider.getTransactionReceipt(txHash);
+      if (!receipt || receipt.status !== 1) return null;
+      const key = productKey(productId);
+      const target = String(contract.target).toLowerCase();
+      const found = receipt.logs.some((log) => {
+        if (log.address.toLowerCase() !== target) return false;
+        const parsed = parseLog(contract, log);
+        return parsed?.name === 'ProductRegistered' && parsed.args.key === key;
+      });
+      return found ? receipt.blockNumber : null;
+    }),
+
+  /**
+   * Semua event produk ini (topik pertama = key) dari fromBlock hingga toBlock, mengikut
+   * urutan, berserta masa blok. Diimbas dalam julat LOG_RANGE blok.
+   */
+  events: (productId, fromBlock, toBlock) =>
+    read(async ({ provider, contract }) => {
+      const filter = { address: contract.target, topics: [null, productKey(productId)] };
+      const ranges = [];
+      for (let b = fromBlock; b <= toBlock; b += LOG_RANGE) ranges.push([b, Math.min(b + LOG_RANGE - 1, toBlock)]);
+      const logs = [];
+      for (let i = 0; i < ranges.length; i += 4) {
+        const parts = await Promise.all(
+          ranges.slice(i, i + 4).map(([f, t]) => provider.getLogs({ ...filter, fromBlock: f, toBlock: t }))
+        );
+        for (const part of parts) logs.push(...part);
+      }
+      const blocks = [...new Set(logs.map((l) => l.blockNumber))];
+      const times = new Map(
+        await Promise.all(blocks.map(async (n) => [n, (await provider.getBlock(n))?.timestamp ?? null]))
+      );
+      return logs.flatMap((log) => {
+        const parsed = parseLog(contract, log);
+        if (!parsed || !PRODUCT_EVENTS.has(parsed.name)) return [];
+        const ts = times.get(log.blockNumber);
+        return [
+          {
+            name: parsed.name,
+            args: parsed.args,
+            txHash: log.transactionHash,
+            blockNumber: log.blockNumber,
+            logIndex: log.index,
+            timestamp: ts == null ? null : new Date(ts * 1000).toISOString(),
+          },
+        ];
+      });
+    }),
+};
+
 /** Status untuk /api/health: null = dimatikan, false = tidak dapat dicapai, atau { block }. */
 export async function chainHealth() {
   if (!chainEnabled()) return null;
@@ -160,6 +293,11 @@ export async function checkChainSetup() {
   }
   try {
     const { provider, wallet, contract } = conn();
+    const actualChainId = Number(await provider.send('eth_chainId', []));
+    if (actualChainId !== CHAIN_ID) {
+      console.warn(`Blockchain WARNING: node chainId is ${actualChainId}, backend expects ${CHAIN_ID}. Set CHAIN_ID=${actualChainId}`);
+      return;
+    }
     const code = await provider.getCode(process.env.HAFA_CONTRACT_ADDRESS);
     if (code === '0x') {
       console.warn(`Blockchain WARNING: no contract at ${process.env.HAFA_CONTRACT_ADDRESS}. Run: npm run deploy:besu`);

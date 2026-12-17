@@ -7,6 +7,7 @@ import { addJson, ipfsEnabled, isCid, IpfsError } from '../services/ipfs.js';
 import { fingerprint } from '../services/metadata.js';
 import { chain, chainEnabled, ChainError } from '../services/chain.js';
 import { chainFail, withTx, writeChain } from '../services/chainWrite.js';
+import { chainReport } from '../services/tamperCheck.js';
 
 const router = Router();
 
@@ -52,6 +53,20 @@ router.get('/:id', async (req, res, next) => {
     if (!product) return res.status(404).json({ error: 'Product not found' });
     res.json(product);
   } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/products/:id/chain  -> rekod blockchain sebenar + semakan tampering (awam: pelancong mengimbas)
+// verdict: PASSED | TAMPERED | NOT_ON_CHAIN (produk lama belum dimigrasi) | DISABLED (tiada blockchain)
+router.get('/:id/chain', async (req, res, next) => {
+  try {
+    const report = await chainReport(String(req.params.id));
+    if (!report) return res.status(404).json({ error: 'Product not found' });
+    res.set('Cache-Control', 'no-store'); // sentiasa semakan langsung
+    res.json(report);
+  } catch (err) {
+    if (err instanceof ChainError) return chainFail(res, err);
     next(err);
   }
 });
