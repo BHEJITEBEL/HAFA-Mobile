@@ -7,6 +7,7 @@ import '../core/constants.dart';
 import '../core/theme.dart';
 import '../core/utils.dart';
 import '../models/product.dart';
+import '../services/api_service.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 import '../widgets/patterns.dart';
@@ -29,27 +30,10 @@ class AdminDashboardScreen extends StatelessWidget {
   void _review(BuildContext context, Product p) {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(p.name, style: heading(20)),
-          const SizedBox(height: 8),
-          VerificationBadge(status: p.status),
-          const SizedBox(height: 12),
-          InfoRow(icon: Icons.person_outline_rounded, label: 'Artisan', value: p.artisan.name),
-          InfoRow(icon: Icons.tag_rounded, label: 'Verification ID', value: p.verificationId, mono: true),
-          InfoRow(icon: Icons.calendar_today_outlined, label: 'Registered', value: p.productionDate),
-          const SizedBox(height: 8),
-          Text(
-            'Approve / reject actions need an authenticated admin API, which is not part of this prototype yet.',
-            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600, height: 1.4),
-          ),
-          const SizedBox(height: 14),
-          AppButton(label: 'Close', style: BtnStyle.outline, onPressed: () => Navigator.of(context).pop()),
-        ]),
-      ),
+      builder: (_) => _ReviewSheet(product: p),
     );
   }
 
@@ -219,4 +203,118 @@ class AdminDashboardScreen extends StatelessWidget {
         const SizedBox(width: 6),
         Text(t, style: const TextStyle(fontSize: 12.5)),
       ]);
+}
+
+/// Semakan Pihak Berkuasa Warisan: Lulus / Tolak / Batal kelulusan (ditulis ke blockchain).
+class _ReviewSheet extends StatefulWidget {
+  const _ReviewSheet({required this.product});
+  final Product product;
+
+  @override
+  State<_ReviewSheet> createState() => _ReviewSheetState();
+}
+
+class _ReviewSheetState extends State<_ReviewSheet> {
+  bool _busy = false;
+
+  Future<String?> _askReason(String title) {
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 300,
+          maxLines: 3,
+          decoration: const InputDecoration(labelText: 'Reason (required)', hintText: 'e.g. Materials could not be verified'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            onPressed: () {
+              if (ctrl.text.trim().length >= 3) Navigator.pop(ctx, ctrl.text.trim());
+            },
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    ).whenComplete(ctrl.dispose);
+  }
+
+  Future<void> _set(String status) async {
+    final p = widget.product;
+    var reason = '';
+    if (status == 'Rejected') {
+      final r = await _askReason(p.isVerified ? 'Revoke approval' : 'Reject product');
+      if (r == null) return;
+      reason = r;
+    }
+    if (!mounted) return;
+    setState(() => _busy = true);
+    try {
+      await context.read<AppState>().setProductStatus(p, status, reason);
+      if (!mounted) return;
+      showMsg(context, status == 'Verified' ? '${p.name} approved and recorded on the blockchain' : '${p.name} rejected');
+      Navigator.of(context).pop();
+    } on ApiException catch (e) {
+      if (mounted) showMsg(context, e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.product;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(p.name, style: heading(20)),
+        const SizedBox(height: 8),
+        VerificationBadge(status: p.status),
+        const SizedBox(height: 12),
+        InfoRow(icon: Icons.person_outline_rounded, label: 'Artisan', value: '${p.artisan.name}${p.artisan.verified ? ' (verified)' : ' (not yet verified)'}'),
+        InfoRow(icon: Icons.tag_rounded, label: 'Verification ID', value: p.verificationId, mono: true),
+        InfoRow(icon: Icons.calendar_today_outlined, label: 'Registered', value: p.productionDate),
+        if (p.blockchainHash.isNotEmpty)
+          InfoRow(icon: Icons.link_rounded, label: 'Blockchain Tx', value: shortHash(p.blockchainHash, 22), mono: true),
+        const SizedBox(height: 14),
+        if (p.isPending) ...[
+          AppButton(
+            label: 'Approve',
+            icon: Icons.verified_rounded,
+            loading: _busy,
+            onPressed: _busy ? null : () => _set('Verified'),
+          ),
+          const SizedBox(height: 10),
+          AppButton(
+            label: 'Reject',
+            icon: Icons.block_rounded,
+            style: BtnStyle.outline,
+            onPressed: _busy ? null : () => _set('Rejected'),
+          ),
+        ] else if (p.isVerified)
+          AppButton(
+            label: 'Revoke Approval',
+            icon: Icons.gpp_bad_rounded,
+            style: BtnStyle.outline,
+            loading: _busy,
+            onPressed: _busy ? null : () => _set('Rejected'),
+          )
+        else
+          Text('This product was rejected. Rejection is final.', style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
+        const SizedBox(height: 8),
+        Text('Decisions are recorded permanently on the HAFA blockchain.',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.center,
+          child: TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(), child: const Text('Close')),
+        ),
+      ]),
+    );
+  }
 }

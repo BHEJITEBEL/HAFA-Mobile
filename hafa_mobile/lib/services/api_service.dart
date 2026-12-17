@@ -208,6 +208,16 @@ class ApiService {
     return data.map((e) => AppUser.fromJson(Map<String, dynamic>.from(e as Map))).toList();
   }
 
+  /// Pihak Berkuasa Warisan: luluskan ("Verified") atau tolak ("Rejected", perlu sebab). Ditulis ke blockchain.
+  Future<Product> adminSetProductStatus(String token, String key, String status, String reason) async {
+    final res = await _send(() => http.patch(
+          _uri('/admin/products/${Uri.encodeComponent(key)}/status'),
+          headers: _bearer(token),
+          body: jsonEncode({'status': status, 'reason': reason}),
+        ));
+    return _product(_decode(res));
+  }
+
   /// Kemas kini akaun: [artisanVerified], [active], [role] (hanya yang diberi dihantar).
   Future<AppUser> adminUpdateUser(String token, String id,
       {bool? artisanVerified, bool? active, UserRole? role}) async {

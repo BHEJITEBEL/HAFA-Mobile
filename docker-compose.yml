@@ -67,6 +67,8 @@ services:
         condition: service_healthy
       ipfs:
         condition: service_healthy
+      besu:
+        condition: service_started
     environment:
       PORT: "8001"
       # Atlas: tetapkan MONGO_URI dalam .env. Jika kosong, guna MongoDB tempatan (container "mongo").
@@ -75,6 +77,10 @@ services:
       UPLOAD_DIR: /app/uploads       # hanya digunakan jika IPFS dimatikan
       IPFS_API_URL: http://ipfs:5001   # gambar & metadata disimpan pada nod IPFS tempatan
       IPFS_GATEWAY_URL: http://ipfs:8080
+      # Blockchain Besu (nilai dari .env: npm run wallet + npm run deploy:besu dalam hafa-contracts)
+      BESU_RPC_URL: http://besu:8545
+      CHAIN_PRIVATE_KEY: ${CHAIN_PRIVATE_KEY:-}
+      HAFA_CONTRACT_ADDRESS: ${HAFA_CONTRACT_ADDRESS:-}
       TRUST_PROXY: "1"             # di sebalik Cloudflare Tunnel -> IP klien sebenar untuk had cubaan log masuk
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the .env file next to docker-compose.yml}
     ports:

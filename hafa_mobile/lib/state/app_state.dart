@@ -216,6 +216,13 @@ class AppState extends ChangeNotifier {
     return updated;
   }
 
+  /// Admin: luluskan / tolak produk (ditulis ke blockchain oleh backend).
+  Future<Product> setProductStatus(Product p, String status, String reason) async {
+    final updated = await api.adminSetProductStatus(_requireToken(), p.id, status, reason);
+    _replace(updated);
+    return updated;
+  }
+
   Future<Product> transferProduct(Product p, String toEmail) async {
     final updated = await api.transferProduct(_requireToken(), p.id, toEmail);
     _replace(updated);

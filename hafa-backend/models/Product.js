@@ -16,7 +16,12 @@ const productSchema = new mongoose.Schema(
     price: String,
     images: [String],
     verificationId: { type: String, unique: true, sparse: true },
-    blockchainHash: String,
+    blockchainHash: String, // hash transaksi pendaftaran di Besu ('' jika tiada blockchain)
+    // Rekod blockchain (Langkah 5)
+    onChain: { type: Boolean, default: false, index: true },
+    blockNumber: Number, // blok transaksi pendaftaran
+    contractAddress: String,
+    chainTxs: [Mixed], // { action, txHash, blockNumber, at } bagi setiap transaksi
     ipfsCid: String, // CID IPFS bagi metadata teras (JSON kanonik)
     metadataHash: String, // SHA-256 JSON kanonik yang sama (cap jari untuk blockchain)
     heritagePassportNumber: String,

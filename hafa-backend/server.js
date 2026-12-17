@@ -2,6 +2,7 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 import app from './app.js';
 import { jwtSecret } from './middleware/auth.js';
+import { checkChainSetup } from './services/chain.js';
 import Product from './models/Product.js';
 import { heritageProducts } from './seed/mockData.js';
 
@@ -19,6 +20,7 @@ try {
   }
 
   app.listen(PORT, '0.0.0.0', () => console.log(`HAFA API running on port ${PORT}`));
+  checkChainSetup(); // log sahaja — tidak menghalang server bermula
 } catch (err) {
   console.error('Failed to start:', err.message);
   process.exit(1);
