@@ -263,9 +263,11 @@ router.post('/:id/stages', ...requireUser, async (req, res, next) => {
     if (sent) return;
     if (tx) event.txHash = tx.txHash;
 
-    // Syarat supplyStage = current mengelak dua kemas kini serentak
+    // Syarat supplyStage = current mengelak dua kemas kini serentak.
+    // Dokumen contoh lama tiada medan supplyStage (Mongoose memaparkan lalai "Registered").
+    const sameStage = current === 'Registered' ? { $in: ['Registered', null] } : current;
     const updated = await Product.findOneAndUpdate(
-      { _id: product._id, supplyStage: product.supplyStage ?? null },
+      { _id: product._id, supplyStage: sameStage },
       withTx({ $set: { supplyStage: stage }, $push: { provenanceTimeline: event } }, tx),
       { new: true }
     );

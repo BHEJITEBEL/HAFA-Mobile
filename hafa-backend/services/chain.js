@@ -33,6 +33,15 @@ export const chainEnabled = () =>
 export const userRef = (userId) => `0x${crypto.createHash('sha256').update(`hafa-user:${userId}`).digest('hex')}`;
 export const textHash = (text) => (text ? `0x${crypto.createHash('sha256').update(text, 'utf8').digest('hex')}` : ZeroHash);
 
+/** Produk contoh lama (tiada akaun artisan): rujukan tetap berdasarkan ID produk (Langkah 7). */
+export const legacyRef = (productId) => `0x${crypto.createHash('sha256').update(`hafa-legacy:${productId}`).digest('hex')}`;
+/** Rujukan artisan / pemilik semasa sesuatu produk Mongo, seperti yang sepatutnya ada di rantaian. */
+export const artisanRefOf = (p) => (p.artisanUserId ? userRef(p.artisanUserId) : legacyRef(p.id));
+export const ownerRefOf = (p) => (p.currentOwnerId ? userRef(p.currentOwnerId) : artisanRefOf(p));
+
+// Terima ID pengguna Mongo ATAU rujukan bytes32 sedia ada (0x + 64 hex), cth. legacyRef()
+const toRef = (userIdOrRef) => (/^0x[0-9a-fA-F]{64}$/.test(String(userIdOrRef)) ? userIdOrRef : userRef(userIdOrRef));
+
 /** chainId rangkaian Besu (besu/network/genesis.json). */
 export const CHAIN_ID = Number(process.env.CHAIN_ID) || 13370;
 
@@ -121,18 +130,27 @@ async function write(method, args, action) {
   }
 }
 
+// Nama tindakan bagi chainTxs (sama seperti yang dipulangkan oleh write() di bawah)
+export const ACTION_OF_EVENT = {
+  ProductRegistered: () => 'Registered',
+  MetadataUpdated: () => 'Metadata Updated',
+  StatusChanged: (args) => (STATUS_NAMES[Number(args.newStatus)] === 'Verified' ? 'Approved' : 'Rejected'),
+  StageRecorded: () => 'Stage Recorded',
+  OwnershipTransferred: () => 'Ownership Transferred',
+};
+
+// Pengguna dikenal pasti dengan ID akaun Mongo (di-hash oleh userRef) atau rujukan bytes32 (cth. legacyRef)
 export const chain = {
-  registerProduct: (productId, metadataHash, cid, artisanUserId) =>
-    write('registerProduct', [productId, metadataHash, cid, userRef(artisanUserId)], 'Registered'),
+  registerProduct: (productId, metadataHash, cid, artisan) =>
+    write('registerProduct', [productId, metadataHash, cid, toRef(artisan)], 'Registered'),
 
   setStatus: (productId, status, reason) =>
     write('setStatus', [productId, ChainStatus[status], reason], status === 'Verified' ? 'Approved' : 'Rejected'),
 
-  addStage: (productId, stageIndex, actorUserId, note) =>
-    write('addStage', [productId, stageIndex, userRef(actorUserId), textHash(note)], 'Stage Recorded'),
+  addStage: (productId, stageIndex, actor, note) =>
+    write('addStage', [productId, stageIndex, toRef(actor), textHash(note)], 'Stage Recorded'),
 
-  transferOwnership: (productId, toUserId) =>
-    write('transferOwnership', [productId, userRef(toUserId)], 'Ownership Transferred'),
+  transferOwnership: (productId, to) => write('transferOwnership', [productId, toRef(to)], 'Ownership Transferred'),
 
   async isRegistered(productId) {
     try {

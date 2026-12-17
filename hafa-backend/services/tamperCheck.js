@@ -10,17 +10,19 @@
 import { ZeroHash } from 'ethers';
 import Product from '../models/Product.js';
 import { SUPPLY_STAGES, stageIndex } from '../models/supplyStages.js';
-import { chain, chainEnabled, chainRead, STATUS_NAMES, textHash, userRef } from './chain.js';
+import { chain, chainEnabled, chainRead, ownerRefOf, STATUS_NAMES, textHash } from './chain.js';
 import { canonicalJson, coreMetadata, fingerprint, sha256Hex } from './metadata.js';
 import { fetchFromGateway, isCid } from './ipfs.js';
 
 const NETWORK = { name: 'Hyperledger Besu', consensus: 'QBFT' };
+/** Peristiwa timeline yang ditambah oleh migrasi (seed/migrate-chain.js) bagi produk lama. */
+export const MIGRATED_EVENT = 'Recorded on Blockchain';
 const short = (h, n = 10) => (h && h.length > n + 6 ? `${h.slice(0, n)}…${h.slice(-4)}` : h || '(none)');
 const lower = (s) => String(s || '').toLowerCase();
 const check = (id, label, ok, detail) => ({ id, label, ok, detail }); // ok: true | false | null (tidak dapat disemak)
 
 /** Status Mongo -> nama enum kontrak. */
-const chainStatusOf = (s) =>
+export const chainStatusOf = (s) =>
   s === 'Verified' ? 'Verified' : s === 'Rejected' ? 'Rejected' : !s || s === 'Pending' || s === 'Pending Verification' ? 'Pending' : String(s);
 
 const findProduct = (key) => Product.findOne({ $or: [{ id: key }, { verificationId: key }] });
@@ -34,7 +36,7 @@ function describe(name, a) {
     case 'ProductRegistered':
       return {
         label: 'Product Registered',
-        timeline: 'Product Registered',
+        timeline: ['Product Registered', MIGRATED_EVENT], // produk baharu / produk lama yang dimigrasi
         details: { artisanRef: a.artisanRef, dataHash: a.dataHash, metadataCid: a.metadataCid },
       };
     case 'MetadataUpdated':
@@ -114,8 +116,9 @@ function historyProblems(product, events, contractAddress) {
         problems.push(`Transaction ${short(tx)} is in block ${ev.blockNumber}, database says ${entry.blockNumber}`);
       }
       if (where === 'timeline') {
-        if (ev.expect.timeline && entry.event !== ev.expect.timeline) {
-          problems.push(`Timeline says "${entry.event}" but transaction ${short(tx)} recorded "${ev.expect.timeline}"`);
+        const allowed = [].concat(ev.expect.timeline ?? []);
+        if (allowed.length && !allowed.includes(entry.event)) {
+          problems.push(`Timeline says "${entry.event}" but transaction ${short(tx)} recorded "${allowed[0]}"`);
         }
         if (ev.expect.noteOk && !ev.expect.noteOk(entry.note)) {
           problems.push(`The note on "${entry.event}" was changed after it was recorded on the blockchain`);
@@ -295,7 +298,7 @@ async function evaluate(product) {
   const changedFields = !record.hashMatches && original ? diffFields(original, coreMetadata(product)) : null;
 
   const dbStage = stageIndex(product.supplyStage);
-  const ownerId = product.currentOwnerId;
+  const ownerRef = ownerRefOf(product); // produk contoh tanpa akaun -> legacyRef(id)
   const problems = historyProblems(product, events, contractAddress);
 
   const checks = [
@@ -327,16 +330,14 @@ async function evaluate(product) {
       dbStage === record.stage,
       `Database: ${product.supplyStage || 'Registered'} · Blockchain: ${SUPPLY_STAGES[record.stage] ?? record.stage}`
     ),
-    ownerId
-      ? check(
-          'owner',
-          'Current owner matches the blockchain',
-          userRef(ownerId) === record.ownerRef,
-          userRef(ownerId) === record.ownerRef
-            ? `Owner account hash ${short(record.ownerRef)}`
-            : `Database owner hash ${short(userRef(ownerId))} ≠ blockchain ${short(record.ownerRef)}`
-        )
-      : check('owner', 'Current owner matches the blockchain', null, 'This product is not linked to a HAFA account'),
+    check(
+      'owner',
+      'Current owner matches the blockchain',
+      ownerRef === record.ownerRef,
+      ownerRef === record.ownerRef
+        ? `${product.currentOwnerId ? 'Owner account' : 'Original artisan (no HAFA account)'} hash ${short(record.ownerRef)}`
+        : `Database owner hash ${short(ownerRef)} ≠ blockchain ${short(record.ownerRef)}`
+    ),
     check(
       'history',
       'Transaction history matches the blockchain',

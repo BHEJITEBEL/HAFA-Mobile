@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
-    "seed": "node seed/seed.js"
+    "seed": "node seed/seed.js",
+    "migrate:chain": "node seed/migrate-chain.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
