@@ -1,0 +1,17 @@
+{
+  "name": "hafa-contracts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HAFA smart contracts (Solidity) for the private Hyperledger Besu network",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "6.1.2",
+    "hardhat": "2.30.0"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "5.6.1"
+  }
+}
