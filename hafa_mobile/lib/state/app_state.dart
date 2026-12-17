@@ -148,6 +148,25 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Untuk PENGESAHAN: sentiasa ambil data terkini dari server (bukan cache), supaya apa yang
+  /// dipaparkan ialah apa yang dibandingkan dengan blockchain. Cache hanya jika luar talian.
+  /// null = tidak wujud dalam pangkalan data (404).
+  Future<Product?> fetchFreshProduct(String key) async {
+    try {
+      final p = await api.getProduct(key);
+      _replace(p);
+      return p;
+    } on ApiException catch (e) {
+      if (e.isNotFound) return null;
+      final local = findProduct(key);
+      if (local != null && e.statusCode == null) return local; // tiada sambungan
+      rethrow;
+    }
+  }
+
+  /// Admin akaun server (Pihak Berkuasa Warisan).
+  bool get isAdmin => isServerAccount && role == UserRole.administrator;
+
   /// Carian longgar (nama / ID / nombor passport) untuk "Manual Lookup".
   Product? searchProduct(String q) {
     final k = q.trim().toLowerCase();

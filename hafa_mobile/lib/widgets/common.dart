@@ -331,6 +331,12 @@ class _ProductLoaderState extends State<ProductLoader> {
   }
 
   @override
+  void didUpdateWidget(covariant ProductLoader old) {
+    super.didUpdateWidget(old);
+    if (old.productKey != widget.productKey) _load(); // produk lain pada laluan yang sama
+  }
+
+  @override
   Widget build(BuildContext context) {
     return FutureBuilder<Product?>(
       future: _future,

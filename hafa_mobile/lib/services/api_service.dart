@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/config.dart';
 import '../models/app_user.dart';
+import '../models/chain_report.dart';
 import '../models/product.dart';
 
 /// Hasil log masuk / daftar: token JWT + pengguna.
@@ -161,6 +162,15 @@ class ApiService {
     final data = _decode(res);
     if (data is! Map) throw ApiException('Unexpected response from server');
     return Product.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  /// Rekod blockchain sebenar + semakan tampering (awam). Melempar [ApiException]
+  /// (404 tiada produk, 503 rangkaian blockchain tidak dapat dicapai).
+  Future<ChainReport> getChainReport(String key) async {
+    final res = await _send(() => http.get(_uri('/products/${Uri.encodeComponent(key)}/chain')));
+    final data = _decode(res);
+    if (data is! Map) throw ApiException('Unexpected response from server');
+    return ChainReport.fromJson(Map<String, dynamic>.from(data));
   }
 
   /// Daftar produk (perlu token akaun artisan / admin).

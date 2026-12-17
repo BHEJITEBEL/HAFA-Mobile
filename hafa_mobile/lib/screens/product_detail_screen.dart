@@ -9,6 +9,7 @@ import '../models/product.dart';
 import '../services/api_service.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/review_actions.dart';
 
 class ProductDetailScreen extends StatelessWidget {
   const ProductDetailScreen({super.key, required this.productKey});
@@ -160,6 +161,18 @@ class _ProductDetailViewState extends State<_ProductDetailView> {
                 style: BtnStyle.gold,
                 onPressed: () => context.push('/qr-verify/${Uri.encodeComponent(p.id)}'),
               ),
+              const SizedBox(height: 10),
+              AppButton(
+                label: 'Blockchain Record & Tamper Check',
+                icon: Icons.link_rounded,
+                style: BtnStyle.outline,
+                onPressed: () => context.push('/blockchain/${Uri.encodeComponent(p.id)}'),
+              ),
+              // ---- Admin: Lulus / Tolak (ditulis ke blockchain) ----
+              if (app.isAdmin && !p.isRejected) ...[
+                const SizedBox(height: 14),
+                ReviewCard(product: p),
+              ],
 
               // ---- Cerita ----
               const SizedBox(height: 28),
