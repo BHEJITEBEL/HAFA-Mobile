@@ -1,16 +1,17 @@
 require('@nomicfoundation/hardhat-toolbox');
 
-// Kunci deployer untuk rangkaian Besu (Langkah 3). Disimpan dalam hafa-contracts/.env (tidak di-commit).
+// Kunci dompet backend (CHAIN_PRIVATE_KEY) disimpan dalam .env di folder utama HAFA-Mobile
+// (fail yang sama dibaca oleh docker compose; tidak di-commit). Jana dengan: npm run wallet
 const fs = require('node:fs');
 const path = require('node:path');
-const envFile = path.join(__dirname, '.env');
+const envFile = path.join(__dirname, '..', '.env');
 if (fs.existsSync(envFile)) {
   for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
     if (m && !(m[1] in process.env)) process.env[m[1]] = m[2];
   }
 }
-const deployerKey = process.env.DEPLOYER_PRIVATE_KEY;
+const deployerKey = process.env.CHAIN_PRIVATE_KEY;
 
 /** @type import('hardhat/config').HardhatUserConfig */
 module.exports = {
