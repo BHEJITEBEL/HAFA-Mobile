@@ -112,3 +112,30 @@ class AdminStats {
   static const monthlyScans = 3456;
   static const activeListings = 156;
 }
+
+/// Peringkat rantaian bekalan, dari bahan mentah hingga jualan akhir.
+/// Mesti sama dengan hafa-backend/models/supplyStages.js.
+class SupplyStages {
+  const SupplyStages._();
+
+  static const all = <String>[
+    'Registered',
+    'Raw Materials Sourced',
+    'Craft Creation Started',
+    'Craft Completed',
+    'Quality Inspection',
+    'Packaged',
+    'Shipped to Retailer',
+    'Listed for Sale',
+    'Sold',
+  ];
+
+  static int indexOf(String stage) {
+    final i = all.indexOf(stage);
+    return i < 0 ? 0 : i;
+  }
+
+  /// Peringkat yang boleh ditambah secara manual selepas [current] ("Sold" direkod oleh pindah milik).
+  static List<String> nextAfter(String current) =>
+      all.sublist(indexOf(current) + 1).where((s) => s != 'Sold').toList();
+}

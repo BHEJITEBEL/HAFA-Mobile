@@ -23,6 +23,12 @@ const productSchema = new mongoose.Schema(
     ownershipHistory: [Mixed],
     provenanceTimeline: [Mixed],
     qrCode: String,
+    // Pemilikan (akaun server). Produk contoh lama tiada nilai ini.
+    artisanUserId: { type: String, index: true }, // akaun artisan yang mendaftar
+    currentOwnerId: { type: String, index: true }, // pemilik semasa (berubah selepas pindah milik)
+    currentOwnerName: String,
+    // Peringkat rantaian bekalan terkini (lihat models/supplyStages.js)
+    supplyStage: { type: String, default: 'Registered' },
     touristScans: { type: Number, default: 0 },
     verificationRequests: { type: Number, default: 0 },
   },

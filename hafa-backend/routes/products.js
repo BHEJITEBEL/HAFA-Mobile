@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import Product from '../models/Product.js';
+import User from '../models/User.js';
+import { requireRole, requireUser } from '../middleware/auth.js';
+import { MANUAL_STAGES, SUPPLY_STAGES, stageIndex } from '../models/supplyStages.js';
 
 const router = Router();
 
@@ -24,6 +27,20 @@ router.get('/', async (req, res, next) => {
     next(err);
   }
 });
+
+// GET /api/products/mine  -> produk yang saya daftar (artisan) atau saya miliki sekarang
+router.get('/mine', ...requireUser, async (req, res, next) => {
+  try {
+    const me = String(req.user._id);
+    const products = await Product.find({ $or: [{ artisanUserId: me }, { currentOwnerId: me }] }).sort({ id: 1 });
+    res.json(products);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/products/meta/stages  -> senarai peringkat rantaian bekalan
+router.get('/meta/stages', (_req, res) => res.json({ stages: SUPPLY_STAGES, manual: MANUAL_STAGES }));
 
 // GET /api/products/:id  (terima "HP001" atau verificationId)
 router.get('/:id', async (req, res, next) => {
@@ -74,9 +91,12 @@ const nextNumber = async () => {
 };
 
 // POST /api/products  -> daftar produk baharu (status: Pending Verification)
+// Hanya akaun artisan / admin yang log masuk. Produk dipautkan kepada akaun pendaftar.
 // Nota: blockchainHash & ipfsCid dijana secara SIMULASI (sama seperti data contoh projek ini).
-router.post('/', async (req, res, next) => {
+router.post('/', ...requireRole('artisan', 'administrator'), async (req, res, next) => {
   try {
+    const me = req.user;
+    const meId = String(me._id);
     const b = req.body ?? {};
     const a = b.artisan ?? {};
     const name = str(b.name, 200);
@@ -109,7 +129,7 @@ router.post('/', async (req, res, next) => {
             name: artisanName,
             location: str(a.location, 200),
             experience: str(a.experience, 100),
-            verified: false,
+            verified: me.artisanVerified === true,
             bio: str(a.bio),
           },
           materials,
@@ -128,6 +148,10 @@ router.post('/', async (req, res, next) => {
           provenanceTimeline: [
             { event: 'Product Registered', date: today, timestamp: time, responsible: artisanName, verified: true },
           ],
+          artisanUserId: meId,
+          currentOwnerId: meId,
+          currentOwnerName: artisanName,
+          supplyStage: 'Registered',
           touristScans: 0,
           verificationRequests: 0,
         });
@@ -138,6 +162,101 @@ router.post('/', async (req, res, next) => {
       }
     }
     return res.status(409).json({ error: 'Could not allocate a product id, please retry' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const canManage = (user, product) =>
+  user.role === 'administrator' || (product.artisanUserId && product.artisanUserId === String(user._id));
+
+// POST /api/products/:id/stages  { stage, note }
+// Artisan pendaftar (atau admin) merekod peringkat rantaian bekalan seterusnya.
+// Peringkat hanya boleh bergerak ke hadapan; "Sold" direkod oleh pindah milik.
+router.post('/:id/stages', ...requireUser, async (req, res, next) => {
+  try {
+    const product = await Product.findOne(keyFilter(String(req.params.id)));
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!canManage(req.user, product)) {
+      return res.status(403).json({ error: 'Only the artisan who registered this product can add stages' });
+    }
+    if (product.status === 'Rejected') return res.status(409).json({ error: 'This product was rejected' });
+
+    const stage = str(req.body?.stage, 60);
+    const note = str(req.body?.note, 300);
+    if (!MANUAL_STAGES.includes(stage)) return res.status(400).json({ error: 'Unknown supply chain stage' });
+    const current = product.supplyStage || 'Registered';
+    if (stageIndex(stage) <= stageIndex(current)) {
+      return res.status(409).json({ error: `Stage must come after "${current}"` });
+    }
+
+    const event = {
+      event: stage,
+      date: new Date().toISOString().slice(0, 10),
+      timestamp: kualaLumpurTime(),
+      responsible: req.user.name,
+      // Disahkan jika direkod oleh admin atau artisan yang telah disahkan
+      verified: req.user.role === 'administrator' || req.user.artisanVerified === true,
+      ...(note ? { note } : {}),
+    };
+    // Syarat supplyStage = current mengelak dua kemas kini serentak
+    const updated = await Product.findOneAndUpdate(
+      { _id: product._id, supplyStage: product.supplyStage ?? null },
+      { $set: { supplyStage: stage }, $push: { provenanceTimeline: event } },
+      { new: true }
+    );
+    if (!updated) return res.status(409).json({ error: 'Product changed, please refresh and try again' });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/products/:id/transfer  { toEmail }
+// Pemilik semasa (atau admin) memindahkan pemilikan kepada akaun lain (cth. pembeli).
+router.post('/:id/transfer', ...requireUser, async (req, res, next) => {
+  try {
+    const product = await Product.findOne(keyFilter(String(req.params.id)));
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+
+    const meId = String(req.user._id);
+    const isAdmin = req.user.role === 'administrator';
+    if (!isAdmin && product.currentOwnerId !== meId) {
+      return res.status(403).json({ error: 'Only the current owner can transfer this product' });
+    }
+    if (product.status !== 'Verified') {
+      return res.status(409).json({ error: 'Only products verified by the Heritage Authority can change owner' });
+    }
+
+    const toEmail = str(req.body?.toEmail, 200).toLowerCase();
+    if (!toEmail) return res.status(400).json({ error: 'Enter the new owner\'s email' });
+    const to = await User.findOne({ email: toEmail });
+    if (!to || to.active === false) return res.status(404).json({ error: 'No active HAFA account uses that email' });
+    const toId = String(to._id);
+    if (toId === product.currentOwnerId) return res.status(400).json({ error: 'That account already owns this product' });
+
+    const date = new Date().toISOString().slice(0, 10);
+    const fromName = product.currentOwnerName || product.artisan?.name || 'Unknown';
+    // Jualan pertama dari artisan = jualan akhir rantaian bekalan
+    const firstSale = stageIndex(product.supplyStage) < stageIndex('Sold');
+    const record = { owner: to.name, date, type: firstSale ? 'Sold' : 'Transferred', from: fromName, verificationBadge: true };
+    const event = {
+      event: firstSale ? 'Sold' : 'Ownership Transferred',
+      date,
+      timestamp: kualaLumpurTime(),
+      responsible: `${fromName} → ${to.name}`,
+      verified: true,
+    };
+    const set = { currentOwnerId: toId, currentOwnerName: to.name };
+    if (firstSale) set.supplyStage = 'Sold';
+
+    const updated = await Product.findOneAndUpdate(
+      { _id: product._id, currentOwnerId: product.currentOwnerId ?? null },
+      { $set: set, $push: { ownershipHistory: record, provenanceTimeline: event } },
+      { new: true }
+    );
+    if (!updated) return res.status(409).json({ error: 'Ownership changed, please refresh and try again' });
+    res.json(updated);
   } catch (err) {
     next(err);
   }

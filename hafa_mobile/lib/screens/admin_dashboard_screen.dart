@@ -1,5 +1,6 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../core/constants.dart';
@@ -83,6 +84,13 @@ class AdminDashboardScreen extends StatelessWidget {
               StatCard(label: 'Pending Reviews', value: '${AdminStats.verificationRequests}', icon: Icons.pending_actions_rounded, color: Color(0xFFCA8A04)),
               StatCard(label: 'Fraud Alerts', value: '${AdminStats.fraudAlerts}', icon: Icons.warning_amber_rounded, color: Color(0xFFDC2626)),
             ]),
+            const SizedBox(height: 14),
+            AppButton(
+              label: 'Manage Users & Verify Artisans',
+              icon: Icons.manage_accounts_rounded,
+              style: BtnStyle.gold,
+              onPressed: () => context.push('/admin-users'),
+            ),
             const SizedBox(height: 22),
             Text('Monthly Trends', style: heading(19)),
             const SizedBox(height: 10),

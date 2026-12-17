@@ -121,7 +121,7 @@ class _ProductRegistrationScreenState extends State<ProductRegistrationScreen> {
     try {
       final paths = <String>[];
       for (final img in _images) {
-        paths.add(await app.api.uploadImage(img.bytes, img.mime));
+        paths.add(await app.uploadImage(img.bytes, img.mime));
       }
       final created = await app.registerProduct({
         'name': _name.text.trim(),

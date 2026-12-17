@@ -2,6 +2,7 @@ import express, { Router } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { requireRole } from '../middleware/auth.js';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,7 +24,8 @@ const looksLikeImage = (buf, type) => {
 };
 
 // POST /api/uploads  (badan = bait imej mentah, Content-Type = image/jpeg|png|webp)
-router.post('/', express.raw({ type: TYPES, limit: '8mb' }), async (req, res, next) => {
+// Hanya artisan / admin yang log masuk boleh memuat naik gambar produk
+router.post('/', ...requireRole('artisan', 'administrator'), express.raw({ type: TYPES, limit: '8mb' }), async (req, res, next) => {
   try {
     const type = req.is(TYPES);
     if (!type || !Buffer.isBuffer(req.body) || req.body.length === 0) {

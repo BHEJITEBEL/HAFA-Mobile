@@ -88,6 +88,16 @@ class ApiService {
 
   static const _json = {'Content-Type': 'application/json'};
 
+  static Map<String, String> _bearer(String? token, {bool json = true}) => {
+        if (json) 'Content-Type': 'application/json',
+        if (token != null) 'Authorization': 'Bearer $token',
+      };
+
+  Product _product(dynamic data) {
+    if (data is! Map) throw ApiException('Unexpected response from server');
+    return Product.fromJson(Map<String, dynamic>.from(data));
+  }
+
   AuthResult _authResult(dynamic data) {
     if (data is! Map || data['token'] is! String || data['user'] is! Map) {
       throw ApiException('Unexpected response from server');
@@ -153,22 +163,73 @@ class ApiService {
     return Product.fromJson(Map<String, dynamic>.from(data));
   }
 
-  Future<Product> createProduct(Map<String, dynamic> body) async {
-    final res = await _send(() => http.post(
-          _uri('/products'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(body),
-        ));
-    final data = _decode(res);
-    if (data is! Map) throw ApiException('Unexpected response from server');
-    return Product.fromJson(Map<String, dynamic>.from(data));
+  /// Daftar produk (perlu token akaun artisan / admin).
+  Future<Product> createProduct(String? token, Map<String, dynamic> body) async {
+    final res = await _send(() => http.post(_uri('/products'), headers: _bearer(token), body: jsonEncode(body)));
+    return _product(_decode(res));
   }
 
-  /// Muat naik imej mentah; pulangkan laluan (/uploads/...).
-  Future<String> uploadImage(Uint8List bytes, String contentType) async {
+  /// Produk yang saya daftar atau miliki.
+  Future<List<Product>> getMyProducts(String token) async {
+    final res = await _send(() => http.get(_uri('/products/mine'), headers: _bearer(token, json: false)));
+    final data = _decode(res);
+    if (data is! List) throw ApiException('Unexpected response from server');
+    return data.map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+  }
+
+  /// Rekod peringkat rantaian bekalan seterusnya.
+  Future<Product> addStage(String token, String key, String stage, String note) async {
+    final res = await _send(() => http.post(
+          _uri('/products/${Uri.encodeComponent(key)}/stages'),
+          headers: _bearer(token),
+          body: jsonEncode({'stage': stage, 'note': note}),
+        ));
+    return _product(_decode(res));
+  }
+
+  /// Pindah milik produk kepada akaun lain (emel).
+  Future<Product> transferProduct(String token, String key, String toEmail) async {
+    final res = await _send(() => http.post(
+          _uri('/products/${Uri.encodeComponent(key)}/transfer'),
+          headers: _bearer(token),
+          body: jsonEncode({'toEmail': toEmail}),
+        ));
+    return _product(_decode(res));
+  }
+
+  // ---------- Admin ----------
+
+  Future<List<AppUser>> adminUsers(String token, {UserRole? role, String q = ''}) async {
+    final params = {if (role != null) 'role': role.value, if (q.trim().isNotEmpty) 'q': q.trim()};
+    final uri = _uri('/admin/users').replace(queryParameters: params.isEmpty ? null : params);
+    final res = await _send(() => http.get(uri, headers: _bearer(token, json: false)));
+    final data = _decode(res);
+    if (data is! List) throw ApiException('Unexpected response from server');
+    return data.map((e) => AppUser.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+  }
+
+  /// Kemas kini akaun: [artisanVerified], [active], [role] (hanya yang diberi dihantar).
+  Future<AppUser> adminUpdateUser(String token, String id,
+      {bool? artisanVerified, bool? active, UserRole? role}) async {
+    final res = await _send(() => http.patch(
+          _uri('/admin/users/${Uri.encodeComponent(id)}'),
+          headers: _bearer(token),
+          body: jsonEncode({
+            if (artisanVerified != null) 'artisanVerified': artisanVerified,
+            if (active != null) 'active': active,
+            if (role != null) 'role': role.value,
+          }),
+        ));
+    final data = _decode(res);
+    if (data is! Map || data['user'] is! Map) throw ApiException('Unexpected response from server');
+    return AppUser.fromJson(Map<String, dynamic>.from(data['user'] as Map));
+  }
+
+  /// Muat naik imej mentah; pulangkan laluan (/uploads/...). Perlu token artisan / admin.
+  Future<String> uploadImage(String? token, Uint8List bytes, String contentType) async {
     final res = await _send(() => http.post(
           _uri('/uploads'),
-          headers: {'Content-Type': contentType},
+          headers: {'Content-Type': contentType, if (token != null) 'Authorization': 'Bearer $token'},
           body: bytes,
         ));
     final data = _decode(res);
