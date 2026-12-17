@@ -37,6 +37,7 @@ services:
       IPFS_PROFILE: server            # jangan imbas rangkaian tempatan (LAN)
     volumes:
       - hafa_ipfs_data:/data/ipfs     # data kekal walaupun container/PC dimulakan semula
+      - ./ipfs/001-hafa-config.sh:/container-init.d/001-hafa-config.sh:ro   # Gateway.NoFetch
     ports:
       - "127.0.0.1:5001:5001"         # API admin: HANYA localhost. JANGAN dedahkan ke internet.
       - "127.0.0.1:8080:8080"         # gateway baca sahaja, untuk ujian dari PC
@@ -64,12 +65,16 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
+      ipfs:
+        condition: service_healthy
     environment:
       PORT: "8001"
       # Atlas: tetapkan MONGO_URI dalam .env. Jika kosong, guna MongoDB tempatan (container "mongo").
       MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/hafa}
       AUTO_SEED: "true"            # isi 4 produk contoh jika database kosong
-      UPLOAD_DIR: /app/uploads
+      UPLOAD_DIR: /app/uploads       # hanya digunakan jika IPFS dimatikan
+      IPFS_API_URL: http://ipfs:5001   # gambar & metadata disimpan pada nod IPFS tempatan
+      IPFS_GATEWAY_URL: http://ipfs:8080
       TRUST_PROXY: "1"             # di sebalik Cloudflare Tunnel -> IP klien sebenar untuk had cubaan log masuk
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the .env file next to docker-compose.yml}
     ports:

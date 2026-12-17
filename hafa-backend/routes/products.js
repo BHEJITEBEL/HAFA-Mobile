@@ -4,6 +4,8 @@ import Product from '../models/Product.js';
 import User from '../models/User.js';
 import { requireRole, requireUser } from '../middleware/auth.js';
 import { MANUAL_STAGES, SUPPLY_STAGES, stageIndex } from '../models/supplyStages.js';
+import { addJson, ipfsEnabled, isCid, IpfsError } from '../services/ipfs.js';
+import { fingerprint } from '../services/metadata.js';
 
 const router = Router();
 
@@ -92,7 +94,8 @@ const nextNumber = async () => {
 
 // POST /api/products  -> daftar produk baharu (status: Pending Verification)
 // Hanya akaun artisan / admin yang log masuk. Produk dipautkan kepada akaun pendaftar.
-// Nota: blockchainHash & ipfsCid dijana secara SIMULASI (sama seperti data contoh projek ini).
+// Metadata teras dipin ke IPFS (ipfsCid sebenar) + cap jari SHA-256 (metadataHash).
+// Nota: blockchainHash masih SIMULASI sehingga Langkah 5 (transaksi Besu sebenar).
 router.post('/', ...requireRole('artisan', 'administrator'), async (req, res, next) => {
   try {
     const me = req.user;
@@ -105,7 +108,11 @@ router.post('/', ...requireRole('artisan', 'administrator'), async (req, res, ne
     if (!artisanName) return res.status(400).json({ error: 'artisan.name is required' });
 
     const images = (Array.isArray(b.images) ? b.images : [])
-      .filter((u) => typeof u === 'string' && (u.startsWith('/uploads/') || /^https?:\/\//.test(u)))
+      .filter(
+        (u) =>
+          typeof u === 'string' &&
+          (u.startsWith('/uploads/') || (u.startsWith('/ipfs/') && isCid(u.slice(6))) || /^https?:\/\//.test(u))
+      )
       .slice(0, 6);
     const materials = (Array.isArray(b.materials) ? b.materials : [])
       .map((m) => str(m, 100))
@@ -119,7 +126,7 @@ router.post('/', ...requireRole('artisan', 'administrator'), async (req, res, ne
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const num = String((await nextNumber()) + attempt).padStart(3, '0');
       try {
-        const product = await Product.create({
+        const doc = {
           id: `HP${num}`,
           name,
           category: str(b.category, 100),
@@ -139,7 +146,6 @@ router.post('/', ...requireRole('artisan', 'administrator'), async (req, res, ne
           images,
           verificationId: `HAFA-${year}-NEW-${num}`,
           blockchainHash: `0x${crypto.randomBytes(32).toString('hex')}`,
-          ipfsCid: `Qm${crypto.randomBytes(33).toString('base64url').slice(0, 44)}`,
           heritagePassportNumber: `MY-HRTG-${year}-NEW-${num}`,
           status: 'Pending Verification',
           ownershipHistory: [
@@ -154,10 +160,19 @@ router.post('/', ...requireRole('artisan', 'administrator'), async (req, res, ne
           supplyStage: 'Registered',
           touristScans: 0,
           verificationRequests: 0,
-        });
+        };
+        // Cap jari + pin metadata teras ke IPFS
+        const { json, hash } = fingerprint(doc);
+        doc.metadataHash = hash;
+        doc.ipfsCid = ipfsEnabled() ? await addJson(json, `${doc.id}.json`) : '';
+        const product = await Product.create(doc);
         return res.status(201).json(product);
       } catch (err) {
         if (err?.code === 11000 && attempt < 2) continue; // bertembung ID -> cuba nombor seterusnya
+        if (err instanceof IpfsError) {
+          console.error(err.message);
+          return res.status(503).json({ error: 'Metadata storage (IPFS) is unavailable. Please try again later.' });
+        }
         throw err;
       }
     }

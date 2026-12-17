@@ -17,7 +17,8 @@ const productSchema = new mongoose.Schema(
     images: [String],
     verificationId: { type: String, unique: true, sparse: true },
     blockchainHash: String,
-    ipfsCid: String,
+    ipfsCid: String, // CID IPFS bagi metadata teras (JSON kanonik)
+    metadataHash: String, // SHA-256 JSON kanonik yang sama (cap jari untuk blockchain)
     heritagePassportNumber: String,
     status: { type: String, default: 'Pending Verification', index: true },
     ownershipHistory: [Mixed],

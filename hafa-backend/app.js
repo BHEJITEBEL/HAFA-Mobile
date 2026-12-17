@@ -5,6 +5,8 @@ import productRoutes from './routes/products.js';
 import uploadRoutes, { UPLOAD_DIR } from './routes/uploads.js';
 import authRoutes from './routes/auth.js';
 import adminRoutes from './routes/admin.js';
+import ipfsRoutes from './routes/ipfs.js';
+import { ipfsHealthy } from './services/ipfs.js';
 
 const app = express();
 
@@ -23,7 +25,9 @@ app.use(cors(origins.length ? { origin: origins } : undefined));
 
 app.use(express.json({ limit: '1mb' }));
 
-app.get('/api/health', (_req, res) => res.json({ ok: true }));
+// ipfs: true / false (nod tidak dapat dicapai) / null (IPFS tidak dikonfigurasi)
+app.get('/api/health', async (_req, res) => res.json({ ok: true, ipfs: await ipfsHealthy() }));
+app.use('/ipfs', ipfsRoutes);
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d' }));
 app.use('/api/uploads', uploadRoutes);
 app.use('/api/products', productRoutes);
