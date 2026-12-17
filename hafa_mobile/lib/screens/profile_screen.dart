@@ -154,6 +154,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               padding: EdgeInsets.zero,
               child: Column(children: [
                 _tile(Icons.auto_awesome, 'Explore Crafts', () => context.push('/explore')),
+                if (app.isServerAccount) ...[
+                  _divider(),
+                  _tile(Icons.collections_bookmark_rounded, 'My Collection', () => context.push('/my-products')),
+                ],
                 if (app.role == UserRole.artisan) ...[
                   _divider(),
                   _tile(Icons.dashboard_customize_rounded, 'Artisan Dashboard', () => context.push('/artisan-dashboard')),
@@ -163,6 +167,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 if (app.role == UserRole.administrator) ...[
                   _divider(),
                   _tile(Icons.insights_rounded, 'Admin Dashboard', () => context.push('/admin-dashboard')),
+                  _divider(),
+                  _tile(Icons.manage_accounts_rounded, 'Manage Users & Artisans', () => context.push('/admin-users')),
                   _divider(),
                   _tile(Icons.shield_rounded, 'Cybersecurity', () => context.push('/cybersecurity')),
                 ],

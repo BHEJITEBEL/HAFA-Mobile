@@ -1,5 +1,6 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../core/constants.dart';
@@ -9,6 +10,7 @@ import '../models/product.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 import '../widgets/patterns.dart';
+import '../widgets/review_actions.dart';
 
 class AdminDashboardScreen extends StatelessWidget {
   const AdminDashboardScreen({super.key});
@@ -25,32 +27,7 @@ class AdminDashboardScreen extends StatelessWidget {
     ('Tenun', 11.0, HC.forest),
   ];
 
-  void _review(BuildContext context, Product p) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(p.name, style: heading(20)),
-          const SizedBox(height: 8),
-          VerificationBadge(status: p.status),
-          const SizedBox(height: 12),
-          InfoRow(icon: Icons.person_outline_rounded, label: 'Artisan', value: p.artisan.name),
-          InfoRow(icon: Icons.tag_rounded, label: 'Verification ID', value: p.verificationId, mono: true),
-          InfoRow(icon: Icons.calendar_today_outlined, label: 'Registered', value: p.productionDate),
-          const SizedBox(height: 8),
-          Text(
-            'Approve / reject actions need an authenticated admin API, which is not part of this prototype yet.',
-            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600, height: 1.4),
-          ),
-          const SizedBox(height: 14),
-          AppButton(label: 'Close', style: BtnStyle.outline, onPressed: () => Navigator.of(context).pop()),
-        ]),
-      ),
-    );
-  }
+  void _review(BuildContext context, Product p) => showReviewSheet(context, p);
 
   @override
   Widget build(BuildContext context) {
@@ -83,6 +60,13 @@ class AdminDashboardScreen extends StatelessWidget {
               StatCard(label: 'Pending Reviews', value: '${AdminStats.verificationRequests}', icon: Icons.pending_actions_rounded, color: Color(0xFFCA8A04)),
               StatCard(label: 'Fraud Alerts', value: '${AdminStats.fraudAlerts}', icon: Icons.warning_amber_rounded, color: Color(0xFFDC2626)),
             ]),
+            const SizedBox(height: 14),
+            AppButton(
+              label: 'Manage Users & Verify Artisans',
+              icon: Icons.manage_accounts_rounded,
+              style: BtnStyle.gold,
+              onPressed: () => context.push('/admin-users'),
+            ),
             const SizedBox(height: 22),
             Text('Monthly Trends', style: heading(19)),
             const SizedBox(height: 10),

@@ -2,6 +2,8 @@ import express, { Router } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { requireRole } from '../middleware/auth.js';
+import { addBytes, ipfsEnabled, IpfsError } from '../services/ipfs.js';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,7 +25,8 @@ const looksLikeImage = (buf, type) => {
 };
 
 // POST /api/uploads  (badan = bait imej mentah, Content-Type = image/jpeg|png|webp)
-router.post('/', express.raw({ type: TYPES, limit: '8mb' }), async (req, res, next) => {
+// Hanya artisan / admin yang log masuk boleh memuat naik gambar produk
+router.post('/', ...requireRole('artisan', 'administrator'), express.raw({ type: TYPES, limit: '8mb' }), async (req, res, next) => {
   try {
     const type = req.is(TYPES);
     if (!type || !Buffer.isBuffer(req.body) || req.body.length === 0) {
@@ -34,6 +37,21 @@ router.post('/', express.raw({ type: TYPES, limit: '8mb' }), async (req, res, ne
     if (!looksLikeImage(req.body, type)) {
       return res.status(400).json({ error: 'File content does not match its image type' });
     }
+    // IPFS: simpan & pin pada nod IPFS tempatan -> laluan /ipfs/<CID> (kekal, beralamat kandungan)
+    if (ipfsEnabled()) {
+      try {
+        const cid = await addBytes(req.body, `image.${EXT[type]}`, type);
+        return res.status(201).json({ path: `/ipfs/${cid}`, cid });
+      } catch (err) {
+        if (err instanceof IpfsError) {
+          console.error(err.message);
+          return res.status(503).json({ error: 'Image storage (IPFS) is unavailable. Please try again later.' });
+        }
+        throw err;
+      }
+    }
+
+    // Tanpa IPFS (cth. Render): simpan pada cakera seperti dahulu
     await fs.mkdir(UPLOAD_DIR, { recursive: true });
     const name = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${EXT[type]}`;
     await fs.writeFile(path.join(UPLOAD_DIR, name), req.body);

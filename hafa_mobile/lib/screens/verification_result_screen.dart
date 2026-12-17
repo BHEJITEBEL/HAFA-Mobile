@@ -4,10 +4,13 @@ import 'package:provider/provider.dart';
 
 import '../core/theme.dart';
 import '../core/utils.dart';
+import '../models/chain_report.dart';
 import '../models/product.dart';
+import '../services/api_service.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 import '../widgets/patterns.dart';
+import '../widgets/tamper_check.dart';
 
 /// Keputusan pengesahan produk (ganti QRVerificationPage). Digunakan oleh QR, NFC, manual & sampel.
 class VerificationResultScreen extends StatefulWidget {
@@ -19,8 +22,16 @@ class VerificationResultScreen extends StatefulWidget {
   State<VerificationResultScreen> createState() => _VerificationResultScreenState();
 }
 
+/// Hasil pengesahan: produk (MongoDB, terkini) + semakan tampering (blockchain).
+class _Outcome {
+  const _Outcome(this.product, this.chain, this.chainError);
+  final Product? product;
+  final ChainReport? chain;
+  final String? chainError; // blockchain tidak dapat dicapai (bukan 404)
+}
+
 class _VerificationResultScreenState extends State<VerificationResultScreen> {
-  late Future<Product?> _future;
+  late Future<_Outcome> _future;
 
   @override
   void initState() {
@@ -28,24 +39,44 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
     _future = _verify();
   }
 
-  Future<Product?> _verify() async {
+  // Laluan yang sama dengan kod produk lain (cth. imbasan QR kedua) menggunakan semula State ini
+  @override
+  void didUpdateWidget(covariant VerificationResultScreen old) {
+    super.didUpdateWidget(old);
+    if (old.productKey != widget.productKey || old.method != widget.method) _future = _verify();
+  }
+
+  /// Semakan tampering — tidak pernah melempar (ralat dipulangkan sebagai teks).
+  Future<(ChainReport?, String?)> _chain(AppState app) async {
+    try {
+      return (await app.api.getChainReport(widget.productKey), null);
+    } on ApiException catch (e) {
+      return (null, e.isNotFound ? null : e.message);
+    } catch (e) {
+      return (null, e.toString());
+    }
+  }
+
+  Future<_Outcome> _verify() async {
     final app = context.read<AppState>();
-    final lookup = app.resolveProduct(widget.productKey);
+    final chain = _chain(app); // serentak dengan carian produk
+    final lookup = app.fetchFreshProduct(widget.productKey);
     final minDelay = Future<void>.delayed(const Duration(milliseconds: 1300));
     final product = await lookup; // ralat rangkaian dilempar -> dipaparkan sebagai ralat, BUKAN "palsu"
+    final (report, chainError) = await chain;
     await minDelay;
     final m = widget.method;
     if (product != null && (m == 'qr' || m == 'nfc' || m == 'manual')) {
       app.api.recordScan(product.id, m!);
     }
-    return product;
+    return _Outcome(product, report, chainError);
   }
 
   void _retry() => setState(() => _future = _verify());
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<Product?>(
+    return FutureBuilder<_Outcome>(
       future: _future,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) return const _Verifying();
@@ -55,9 +86,14 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
             body: ErrorView(message: snap.error.toString(), onRetry: _retry),
           );
         }
-        final p = snap.data;
-        if (p == null) return _NotRegistered(code: widget.productKey, method: widget.method);
-        return _Result(product: p, method: widget.method);
+        final o = snap.data!;
+        final p = o.product;
+        if (p == null) {
+          // Tiada dalam pangkalan data tetapi wujud di blockchain -> rekod telah dipadam
+          if (o.chain?.tampered == true) return _DeletedRecord(code: widget.productKey, report: o.chain!);
+          return _NotRegistered(code: widget.productKey, method: widget.method);
+        }
+        return _Result(product: p, method: widget.method, chain: o.chain, chainError: o.chainError, onRetry: _retry);
       },
     );
   }
@@ -162,19 +198,63 @@ class _NotRegistered extends StatelessWidget {
   }
 }
 
+/// Produk tiada dalam pangkalan data, tetapi blockchain masih mempunyai rekodnya.
+class _DeletedRecord extends StatelessWidget {
+  const _DeletedRecord({required this.code, required this.report});
+  final String code;
+  final ChainReport report;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Verification'),
+        leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => goBack(context, fallback: '/verify')),
+      ),
+      body: ListView(padding: const EdgeInsets.all(20), children: [
+        TamperCheckCard(report: report),
+        const SizedBox(height: 14),
+        AppCard(
+          child: Column(children: [
+            InfoRow(icon: Icons.qr_code_rounded, label: 'Scanned code', value: code, mono: true),
+            InfoRow(icon: Icons.verified_outlined, label: 'Status on blockchain', value: report.record?.status ?? '-'),
+            InfoRow(
+                icon: Icons.link_rounded,
+                label: 'Registration transaction',
+                value: shortHash(report.registration?.txHash ?? '', 26),
+                mono: true),
+          ]),
+        ),
+        const SizedBox(height: 20),
+        AppButton(label: 'Verify Another Product', icon: Icons.qr_code_scanner_rounded, onPressed: () => context.go('/verify')),
+      ]),
+    );
+  }
+}
+
 class _Result extends StatelessWidget {
-  const _Result({required this.product, this.method});
+  const _Result({required this.product, this.method, this.chain, this.chainError, this.onRetry});
   final Product product;
   final String? method;
+  final ChainReport? chain;
+  final String? chainError;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final p = product;
+    final c = chain;
     final Color accent;
     final String title;
     final String subtitle;
     final IconData icon;
-    if (p.isVerified) {
+    if (c != null && c.tampered) {
+      // Blockchain ialah sumber kebenaran: data pangkalan data telah diubah
+      accent = const Color(0xFFDC2626);
+      title = 'TAMPERED';
+      subtitle = 'This record was changed after it was written to the blockchain';
+      icon = Icons.gpp_bad_rounded;
+    } else if (p.isVerified) {
       accent = const Color(0xFF16A34A);
       title = method == 'nfc' ? 'NFC VERIFIED' : 'HERITAGE AUTHENTIC';
       subtitle = 'This product is genuine and verified';
@@ -191,11 +271,13 @@ class _Result extends StatelessWidget {
       icon = Icons.pending_actions_rounded;
     }
 
+    final onChain = c?.record != null;
     final checks = <(String, bool)>[
       (p.isVerified ? 'Product Verified' : 'Product Awaiting Approval', p.isVerified),
       (p.artisan.verified ? 'Artisan Verified' : 'Artisan Not Yet Verified', p.artisan.verified),
       (p.artisan.location.isNotEmpty ? 'Origin Confirmed' : 'Origin Not Recorded', p.artisan.location.isNotEmpty),
-      (p.blockchainHash.isNotEmpty ? 'Blockchain Record Found' : 'No Blockchain Record', p.blockchainHash.isNotEmpty),
+      (onChain ? 'Blockchain Record Found' : 'No Blockchain Record', onChain),
+      if (c != null && onChain) (c.tampered ? 'Data Does NOT Match Blockchain' : 'Data Matches Blockchain', !c.tampered),
     ];
 
     return Scaffold(
@@ -266,6 +348,9 @@ class _Result extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 14),
+            // ---- Semakan tampering (blockchain vs pangkalan data) ----
+            TamperCheckCard(report: c, error: chainError, onRetry: onRetry, showChecks: c?.tampered != true),
+            const SizedBox(height: 14),
             AppCard(
               child: Column(children: [
                 InfoRow(icon: Icons.person_outline_rounded, label: 'Artisan', value: p.artisan.name),
@@ -279,6 +364,13 @@ class _Result extends StatelessWidget {
               label: 'View Full Product Details',
               icon: Icons.visibility_rounded,
               onPressed: () => context.push('/product/${Uri.encodeComponent(p.id)}'),
+            ),
+            const SizedBox(height: 10),
+            AppButton(
+              label: 'View Blockchain Record',
+              icon: Icons.link_rounded,
+              style: BtnStyle.outline,
+              onPressed: () => context.push('/blockchain/${Uri.encodeComponent(p.id)}'),
             ),
             const SizedBox(height: 10),
             AppButton(

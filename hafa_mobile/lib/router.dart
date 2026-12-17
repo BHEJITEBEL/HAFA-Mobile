@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 
 import 'screens/admin_dashboard_screen.dart';
+import 'screens/admin_users_screen.dart';
 import 'screens/artisan_dashboard_screen.dart';
 import 'screens/blockchain_screen.dart';
 import 'screens/cybersecurity_screen.dart';
@@ -10,6 +11,7 @@ import 'screens/heritage_passport_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/main_shell.dart';
+import 'screens/my_products_screen.dart';
 import 'screens/nfc_verify_screen.dart';
 import 'screens/passport_list_screen.dart';
 import 'screens/product_detail_screen.dart';
@@ -25,7 +27,7 @@ import 'models/app_user.dart';
 import 'state/app_state.dart';
 
 const _publicRoutes = {'/', '/splash', '/welcome', '/login', '/register'};
-const _adminRoutes = {'/admin-dashboard', '/cybersecurity'};
+const _adminRoutes = {'/admin-dashboard', '/admin-users', '/cybersecurity'};
 const _artisanRoutes = {'/artisan-dashboard', '/register-product'};
 
 GoRouter buildRouter(AppState app) {
@@ -84,9 +86,11 @@ GoRouter buildRouter(AppState app) {
           ),
           GoRoute(path: '/map', builder: (_, __) => const HeritageMapScreen()),
           GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
+          GoRoute(path: '/my-products', builder: (_, __) => const MyProductsScreen()),
           GoRoute(path: '/artisan-dashboard', builder: (_, __) => const ArtisanDashboardScreen()),
           GoRoute(path: '/register-product', builder: (_, __) => const ProductRegistrationScreen()),
           GoRoute(path: '/admin-dashboard', builder: (_, __) => const AdminDashboardScreen()),
+          GoRoute(path: '/admin-users', builder: (_, __) => const AdminUsersScreen()),
           GoRoute(path: '/cybersecurity', builder: (_, __) => const CybersecurityScreen()),
         ],
       ),

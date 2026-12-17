@@ -92,6 +92,9 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Tarik semula produk + status akaun (cth. selepas admin mengesahkan artisan).
+  Future<void> refreshAll() => Future.wait([loadProducts(), _checkSession()]);
+
   // ---------- Produk ----------
 
   Future<void> loadProducts() async {
@@ -145,6 +148,25 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Untuk PENGESAHAN: sentiasa ambil data terkini dari server (bukan cache), supaya apa yang
+  /// dipaparkan ialah apa yang dibandingkan dengan blockchain. Cache hanya jika luar talian.
+  /// null = tidak wujud dalam pangkalan data (404).
+  Future<Product?> fetchFreshProduct(String key) async {
+    try {
+      final p = await api.getProduct(key);
+      _replace(p);
+      return p;
+    } on ApiException catch (e) {
+      if (e.isNotFound) return null;
+      final local = findProduct(key);
+      if (local != null && e.statusCode == null) return local; // tiada sambungan
+      rethrow;
+    }
+  }
+
+  /// Admin akaun server (Pihak Berkuasa Warisan).
+  bool get isAdmin => isServerAccount && role == UserRole.administrator;
+
   /// Carian longgar (nama / ID / nombor passport) untuk "Manual Lookup".
   Product? searchProduct(String q) {
     final k = q.trim().toLowerCase();
@@ -163,12 +185,67 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  /// Muat naik gambar, daftar produk di server, kemudian masukkan ke senarai tempatan.
+  /// Token akaun server, atau ralat jelas jika pengguna tetamu.
+  String _requireToken() {
+    final t = token;
+    if (t == null) throw ApiException('Please log in with a HAFA account first.', statusCode: 401);
+    return t;
+  }
+
+  /// Muat naik gambar ke server (akaun artisan / admin sahaja).
+  Future<String> uploadImage(Uint8List bytes, String mime) => api.uploadImage(_requireToken(), bytes, mime);
+
+  /// Daftar produk di server, kemudian masukkan ke senarai tempatan.
   Future<Product> registerProduct(Map<String, dynamic> body) async {
-    final created = await api.createProduct(body);
-    products = [...products, created];
-    notifyListeners();
+    final created = await api.createProduct(_requireToken(), body);
+    _replace(created);
     return created;
+  }
+
+  /// Ganti (atau tambah) produk dalam senarai tempatan selepas server mengemas kininya.
+  void _replace(Product p) {
+    final i = products.indexWhere((e) => e.id == p.id);
+    products = i < 0 ? [...products, p] : ([...products]..[i] = p);
+    notifyListeners();
+  }
+
+  /// ID akaun server semasa ('' untuk tetamu).
+  String get userId => isServerAccount ? user!.id : '';
+
+  /// Produk yang didaftar oleh akaun ini (artisan).
+  List<Product> get myRegisteredProducts =>
+      userId.isEmpty ? const [] : products.where((p) => p.artisanUserId == userId).toList();
+
+  /// Produk yang dimiliki sekarang oleh akaun ini.
+  List<Product> get myOwnedProducts =>
+      userId.isEmpty ? const [] : products.where((p) => p.currentOwnerId == userId).toList();
+
+  bool isOwner(Product p) => userId.isNotEmpty && p.currentOwnerId == userId;
+
+  /// Artisan pendaftar atau admin boleh menambah peringkat rantaian bekalan.
+  bool canAddStage(Product p) =>
+      isServerAccount && (role == UserRole.administrator || (userId.isNotEmpty && p.artisanUserId == userId));
+
+  /// Pemilik semasa (atau admin) boleh pindah milik produk yang telah disahkan.
+  bool canTransfer(Product p) => isServerAccount && p.isVerified && (isOwner(p) || role == UserRole.administrator);
+
+  Future<Product> addStage(Product p, String stage, String note) async {
+    final updated = await api.addStage(_requireToken(), p.id, stage, note);
+    _replace(updated);
+    return updated;
+  }
+
+  /// Admin: luluskan / tolak produk (ditulis ke blockchain oleh backend).
+  Future<Product> setProductStatus(Product p, String status, String reason) async {
+    final updated = await api.adminSetProductStatus(_requireToken(), p.id, status, reason);
+    _replace(updated);
+    return updated;
+  }
+
+  Future<Product> transferProduct(Product p, String toEmail) async {
+    final updated = await api.transferProduct(_requireToken(), p.id, toEmail);
+    _replace(updated);
+    return updated;
   }
 
   // ---------- Sesi ----------

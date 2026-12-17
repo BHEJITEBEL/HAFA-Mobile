@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import User from '../models/User.js';
 
 export const TOKEN_TTL = '30d';
 
@@ -22,3 +23,29 @@ export const requireAuth = (req, res, next) => {
     return res.status(401).json({ error: 'Session expired, please log in again' });
   }
 };
+
+// Muat pengguna dari DB (bukan dari token) supaya perubahan peranan / akaun dinyahaktifkan
+// oleh admin berkuat kuasa serta-merta.  ->  req.user
+export const loadUser = async (req, res, next) => {
+  try {
+    const user = await User.findById(req.auth.sub);
+    if (!user) return res.status(401).json({ error: 'Account no longer exists' });
+    if (user.active === false) return res.status(403).json({ error: 'This account has been deactivated' });
+    req.user = user;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+};
+
+// requireRole('artisan', 'administrator')  ->  [requireAuth, loadUser, semak peranan]
+export const requireRole = (...roles) => [
+  requireAuth,
+  loadUser,
+  (req, res, next) =>
+    roles.includes(req.user.role)
+      ? next()
+      : res.status(403).json({ error: `Only ${roles.join(' or ')} accounts can do this` }),
+];
+
+export const requireUser = [requireAuth, loadUser];

@@ -44,12 +44,16 @@ class OwnershipRecord {
     this.date = '',
     this.type = '',
     this.verificationBadge = false,
+    this.from = '',
   });
 
   final String owner;
   final String date;
   final String type;
   final bool verificationBadge;
+
+  /// Pemilik sebelumnya (untuk rekod Sold / Transferred).
+  final String from;
 
   factory OwnershipRecord.fromJson(dynamic raw) {
     final j = _map(raw);
@@ -58,11 +62,12 @@ class OwnershipRecord {
       date: _s(j['date']),
       type: _s(j['type']),
       verificationBadge: j['verificationBadge'] == true,
+      from: _s(j['from']),
     );
   }
 
   Map<String, dynamic> toJson() =>
-      {'owner': owner, 'date': date, 'type': type, 'verificationBadge': verificationBadge};
+      {'owner': owner, 'date': date, 'type': type, 'verificationBadge': verificationBadge, 'from': from};
 }
 
 class ProvenanceEvent {
@@ -72,6 +77,7 @@ class ProvenanceEvent {
     this.timestamp = '',
     this.responsible = '',
     this.verified = false,
+    this.note = '',
   });
 
   final String event;
@@ -79,6 +85,7 @@ class ProvenanceEvent {
   final String timestamp;
   final String responsible;
   final bool verified;
+  final String note;
 
   factory ProvenanceEvent.fromJson(dynamic raw) {
     final j = _map(raw);
@@ -88,10 +95,12 @@ class ProvenanceEvent {
       timestamp: _s(j['timestamp']),
       responsible: _s(j['responsible']),
       verified: j['verified'] == true,
+      note: _s(j['note']),
     );
   }
 
   Map<String, dynamic> toJson() => {
+        'note': note,
         'event': event,
         'date': date,
         'timestamp': timestamp,
@@ -122,6 +131,10 @@ class Product {
     this.provenanceTimeline = const [],
     this.touristScans = 0,
     this.verificationRequests = 0,
+    this.artisanUserId = '',
+    this.currentOwnerId = '',
+    this.currentOwnerName = '',
+    this.supplyStage = 'Registered',
   });
 
   final String id;
@@ -145,8 +158,24 @@ class Product {
   final int touristScans;
   final int verificationRequests;
 
+  /// Akaun artisan yang mendaftar ('' untuk produk contoh lama).
+  final String artisanUserId;
+
+  /// Akaun pemilik semasa.
+  final String currentOwnerId;
+  final String currentOwnerName;
+
+  /// Peringkat rantaian bekalan terkini (lihat [SupplyStages]).
+  final String supplyStage;
+
   bool get isVerified => status == 'Verified';
   bool get isPending => status == 'Pending' || status == 'Pending Verification';
+  bool get isRejected => status == 'Rejected';
+
+  /// Nama pemilik semasa (produk lama: pemilik terakhir dalam sejarah, atau artisan).
+  String get ownerName => currentOwnerName.isNotEmpty
+      ? currentOwnerName
+      : (ownershipHistory.isNotEmpty ? ownershipHistory.last.owner : artisan.name);
 
   /// Kunci yang dikodkan dalam QR / NFC (verificationId, jika tiada guna id).
   String get verifyKey => verificationId.isNotEmpty ? verificationId : id;
@@ -175,6 +204,10 @@ class Product {
         provenanceTimeline: _list<ProvenanceEvent>(j['provenanceTimeline'], ProvenanceEvent.fromJson),
         touristScans: _i(j['touristScans']),
         verificationRequests: _i(j['verificationRequests']),
+        artisanUserId: _s(j['artisanUserId']),
+        currentOwnerId: _s(j['currentOwnerId']),
+        currentOwnerName: _s(j['currentOwnerName']),
+        supplyStage: _s(j['supplyStage']).isEmpty ? 'Registered' : _s(j['supplyStage']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -198,5 +231,9 @@ class Product {
         'provenanceTimeline': provenanceTimeline.map((e) => e.toJson()).toList(),
         'touristScans': touristScans,
         'verificationRequests': verificationRequests,
+        'artisanUserId': artisanUserId,
+        'currentOwnerId': currentOwnerId,
+        'currentOwnerName': currentOwnerName,
+        'supplyStage': supplyStage,
       };
 }

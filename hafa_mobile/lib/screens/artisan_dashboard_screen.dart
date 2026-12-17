@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../core/theme.dart';
+import '../models/app_user.dart';
 import '../core/utils.dart';
 import '../models/product.dart';
 import '../state/app_state.dart';
@@ -23,7 +24,10 @@ class _ArtisanDashboardScreenState extends State<ArtisanDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
-    final products = app.products;
+    // Artisan hanya nampak produk yang didaftar oleh akaunnya; admin nampak semua.
+    final isAdmin = app.role == UserRole.administrator;
+    final products = isAdmin ? app.products : app.myRegisteredProducts;
+    final accountVerified = app.user?.artisanVerified ?? false;
     final verified = products.where((p) => p.isVerified).length;
     final pending = products.where((p) => p.isPending).length;
     final scans = products.fold<int>(0, (s, p) => s + p.touristScans);
@@ -32,7 +36,7 @@ class _ArtisanDashboardScreenState extends State<ArtisanDashboardScreen> {
     return Scaffold(
       body: RefreshIndicator(
         color: HC.emerald,
-        onRefresh: app.loadProducts,
+        onRefresh: app.refreshAll,
         child: ListView(
           padding: EdgeInsets.zero,
           physics: const AlwaysScrollableScrollPhysics(),
@@ -64,6 +68,27 @@ class _ArtisanDashboardScreenState extends State<ArtisanDashboardScreen> {
                 ),
               ]),
             ),
+            if (!isAdmin)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: AppCard(
+                  color: accountVerified ? const Color(0xFFDCFCE7) : const Color(0xFFFEF9C3),
+                  child: Row(children: [
+                    Icon(accountVerified ? Icons.verified_rounded : Icons.hourglass_top_rounded,
+                        color: accountVerified ? const Color(0xFF16A34A) : const Color(0xFFCA8A04)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        accountVerified
+                            ? 'Your artisan account is verified by the Heritage Authority.'
+                            : 'Your artisan account is awaiting verification by an administrator. '
+                                'Products you register will show "Artisan Not Yet Verified" until then.',
+                        style: const TextStyle(fontSize: 13, height: 1.4, color: HC.teak),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
               child: TwoColumn(children: [
@@ -173,6 +198,8 @@ class _ArtisanDashboardScreenState extends State<ArtisanDashboardScreen> {
                   Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, color: HC.emeraldDark)),
                   const SizedBox(height: 2),
                   Text('${p.category}  -  ${p.price}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700)),
+                  const SizedBox(height: 2),
+                  Text('Stage: ${p.supplyStage}  -  Owner: ${p.ownerName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
                   const SizedBox(height: 6),
                   Row(children: [
                     VerificationBadge(status: p.status),

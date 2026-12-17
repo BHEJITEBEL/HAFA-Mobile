@@ -70,6 +70,7 @@ router.post('/login', async (req, res, next) => {
       return res.status(401).json({ error: 'Incorrect email or password' });
     }
     fails.delete(key);
+    if (user.active === false) return res.status(403).json({ error: 'This account has been deactivated' });
     res.json({ token: signToken(user), user });
   } catch (err) {
     next(err);
@@ -81,6 +82,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
   try {
     const user = await User.findById(req.auth.sub);
     if (!user) return res.status(401).json({ error: 'Account no longer exists' });
+    if (user.active === false) return res.status(401).json({ error: 'This account has been deactivated' });
     res.json({ user });
   } catch (err) {
     next(err);

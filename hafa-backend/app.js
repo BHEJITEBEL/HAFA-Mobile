@@ -4,6 +4,10 @@ import helmet from 'helmet';
 import productRoutes from './routes/products.js';
 import uploadRoutes, { UPLOAD_DIR } from './routes/uploads.js';
 import authRoutes from './routes/auth.js';
+import adminRoutes from './routes/admin.js';
+import ipfsRoutes from './routes/ipfs.js';
+import { ipfsHealthy } from './services/ipfs.js';
+import { chainHealth } from './services/chain.js';
 
 const app = express();
 
@@ -22,11 +26,18 @@ app.use(cors(origins.length ? { origin: origins } : undefined));
 
 app.use(express.json({ limit: '1mb' }));
 
-app.get('/api/health', (_req, res) => res.json({ ok: true }));
+// ipfs: true / false (tidak dapat dicapai) / null (tidak dikonfigurasi)
+// chain: { block } / false (tidak dapat dicapai) / null (tidak dikonfigurasi)
+app.get('/api/health', async (_req, res) => {
+  const [ipfs, chain] = await Promise.all([ipfsHealthy(), chainHealth()]);
+  res.json({ ok: true, ipfs, chain });
+});
+app.use('/ipfs', ipfsRoutes);
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d' }));
 app.use('/api/uploads', uploadRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/admin', adminRoutes);
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 

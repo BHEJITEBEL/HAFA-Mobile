@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
+import '../core/constants.dart';
 import '../core/theme.dart';
 import '../core/utils.dart';
 import '../models/product.dart';
+import '../services/api_service.dart';
+import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/review_actions.dart';
 
 class ProductDetailScreen extends StatelessWidget {
   const ProductDetailScreen({super.key, required this.productKey});
@@ -30,9 +35,49 @@ class _ProductDetailView extends StatefulWidget {
 class _ProductDetailViewState extends State<_ProductDetailView> {
   int _page = 0;
 
+  bool _busy = false;
+
+  Future<void> _addStage(Product p) async {
+    final options = SupplyStages.nextAfter(p.supplyStage);
+    if (options.isEmpty) {
+      showMsg(context, 'All manual stages are recorded. Transfer ownership to record the sale.');
+      return;
+    }
+    final result = await showDialog<(String, String)>(
+      context: context,
+      builder: (_) => _AddStageDialog(options: options),
+    );
+    if (result == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await context.read<AppState>().addStage(p, result.$1, result.$2);
+      if (mounted) showMsg(context, 'Stage "${result.$1}" recorded');
+    } on ApiException catch (e) {
+      if (mounted) showMsg(context, e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _transfer(Product p) async {
+    final email = await showDialog<String>(context: context, builder: (_) => _TransferDialog(product: p));
+    if (email == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final updated = await context.read<AppState>().transferProduct(p, email);
+      if (mounted) showMsg(context, 'Ownership transferred to ${updated.ownerName}');
+    } on ApiException catch (e) {
+      if (mounted) showMsg(context, e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final p = widget.product;
+    final app = context.watch<AppState>();
+    // Guna versi terkini dari AppState (selepas tambah peringkat / pindah milik)
+    final p = app.findProduct(widget.product.id) ?? widget.product;
     final images = p.images;
     return Scaffold(
       body: CustomScrollView(slivers: [
@@ -116,6 +161,18 @@ class _ProductDetailViewState extends State<_ProductDetailView> {
                 style: BtnStyle.gold,
                 onPressed: () => context.push('/qr-verify/${Uri.encodeComponent(p.id)}'),
               ),
+              const SizedBox(height: 10),
+              AppButton(
+                label: 'Blockchain Record & Tamper Check',
+                icon: Icons.link_rounded,
+                style: BtnStyle.outline,
+                onPressed: () => context.push('/blockchain/${Uri.encodeComponent(p.id)}'),
+              ),
+              // ---- Admin: Lulus / Tolak (ditulis ke blockchain) ----
+              if (app.isAdmin && !p.isRejected) ...[
+                const SizedBox(height: 14),
+                ReviewCard(product: p),
+              ],
 
               // ---- Cerita ----
               const SizedBox(height: 28),
@@ -152,13 +209,45 @@ class _ProductDetailViewState extends State<_ProductDetailView> {
                       Text(p.artisan.bio, style: TextStyle(fontSize: 13.5, color: Colors.grey.shade700, height: 1.45)),
                       const SizedBox(height: 10),
                       Wrap(spacing: 14, runSpacing: 6, children: [
-                        _tag(Icons.check_circle_rounded, 'Verified Artisan', const Color(0xFF16A34A)),
+                        p.artisan.verified
+                            ? _tag(Icons.check_circle_rounded, 'Verified Artisan', const Color(0xFF16A34A))
+                            : _tag(Icons.hourglass_top_rounded, 'Artisan Not Yet Verified', const Color(0xFFCA8A04)),
                         _tag(Icons.schedule_rounded, '${p.artisan.experience} Experience', HC.emerald),
                       ]),
                     ]),
                   ),
                 ]),
               ),
+
+              // ---- Pemilikan & rantaian bekalan ----
+              const SizedBox(height: 28),
+              Text('Ownership & Supply Chain', style: heading(21)),
+              const SizedBox(height: 10),
+              _SupplyChainCard(product: p),
+              if (app.canAddStage(p) && !p.isRejected && p.supplyStage != 'Sold') ...[
+                const SizedBox(height: 10),
+                AppButton(
+                  label: 'Add Supply Chain Stage',
+                  icon: Icons.add_road_rounded,
+                  style: BtnStyle.outline,
+                  loading: _busy,
+                  onPressed: _busy ? null : () => _addStage(p),
+                ),
+              ],
+              if (app.canTransfer(p)) ...[
+                const SizedBox(height: 10),
+                AppButton(
+                  label: p.supplyStage == 'Sold' ? 'Transfer Ownership' : 'Sell / Transfer Ownership',
+                  icon: Icons.swap_horiz_rounded,
+                  style: BtnStyle.gold,
+                  loading: _busy,
+                  onPressed: _busy ? null : () => _transfer(p),
+                ),
+              ] else if (app.isOwner(p) && !p.isVerified) ...[
+                const SizedBox(height: 8),
+                Text('Ownership can be transferred once the Heritage Authority verifies this product.',
+                    style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+              ],
 
               // ---- Provenance ----
               const SizedBox(height: 28),
@@ -216,10 +305,157 @@ class _TimelineTile extends StatelessWidget {
                 const TextSpan(text: 'Responsible: '),
                 TextSpan(text: event.responsible, style: const TextStyle(fontWeight: FontWeight.w600, color: HC.emerald)),
               ])),
+              if (event.note.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(event.note, style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700, fontStyle: FontStyle.italic)),
+              ],
             ]),
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// Kad kemajuan rantaian bekalan + pemilik semasa.
+class _SupplyChainCard extends StatelessWidget {
+  const _SupplyChainCard({required this.product});
+  final Product product;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = product;
+    final current = SupplyStages.indexOf(p.supplyStage);
+    return AppCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InfoRow(icon: Icons.person_pin_rounded, label: 'Current Owner', value: p.ownerName),
+        InfoRow(icon: Icons.route_rounded, label: 'Current Stage', value: p.supplyStage),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: current / (SupplyStages.all.length - 1),
+            minHeight: 8,
+            color: HC.emerald,
+            backgroundColor: HC.creamDark,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (var i = 1; i < SupplyStages.all.length; i++)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: i <= current ? HC.emerald.o(0.12) : Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(SupplyStages.all[i],
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: i <= current ? HC.emerald : Colors.grey.shade500)),
+            ),
+        ]),
+      ]),
+    );
+  }
+}
+
+class _AddStageDialog extends StatefulWidget {
+  const _AddStageDialog({required this.options});
+  final List<String> options;
+
+  @override
+  State<_AddStageDialog> createState() => _AddStageDialogState();
+}
+
+class _AddStageDialogState extends State<_AddStageDialog> {
+  late String _stage = widget.options.first;
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add Supply Chain Stage'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        DropdownButtonFormField<String>(
+          initialValue: _stage,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Stage'),
+          items: [for (final s in widget.options) DropdownMenuItem(value: s, child: Text(s))],
+          onChanged: (v) => setState(() => _stage = v ?? _stage),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _note,
+          maxLength: 300,
+          maxLines: 2,
+          decoration: const InputDecoration(labelText: 'Note (optional)', hintText: 'e.g. Silk thread from Kuala Terengganu'),
+        ),
+        Text('Stages can only move forward and cannot be edited later.',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, (_stage, _note.text.trim())), child: const Text('Record')),
+      ],
+    );
+  }
+}
+
+class _TransferDialog extends StatefulWidget {
+  const _TransferDialog({required this.product});
+  final Product product;
+
+  @override
+  State<_TransferDialog> createState() => _TransferDialogState();
+}
+
+class _TransferDialogState extends State<_TransferDialog> {
+  final _email = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final e = _email.text.trim().toLowerCase();
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(e)) {
+      setState(() => _error = 'Enter a valid email');
+      return;
+    }
+    Navigator.pop(context, e);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Transfer Ownership'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Enter the email of the new owner\'s HAFA account. This is recorded permanently in the ownership history of "${widget.product.name}".',
+            style: const TextStyle(fontSize: 13.5, height: 1.4)),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _email,
+          keyboardType: TextInputType.emailAddress,
+          autofocus: true,
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(labelText: 'New owner email', errorText: _error),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _submit, child: const Text('Transfer')),
+      ],
     );
   }
 }

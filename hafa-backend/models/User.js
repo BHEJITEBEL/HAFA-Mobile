@@ -9,6 +9,10 @@ const userSchema = new mongoose.Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true },
     role: { type: String, enum: ROLES, default: 'consumer' },
+    // Diurus oleh admin
+    active: { type: Boolean, default: true },
+    artisanVerified: { type: Boolean, default: false },
+    verifiedAt: Date,
   },
   { timestamps: true }
 );
@@ -20,6 +24,8 @@ userSchema.set('toJSON', {
     name: ret.name,
     email: ret.email,
     role: ret.role,
+    active: ret.active !== false,
+    artisanVerified: ret.artisanVerified === true,
     joinedDate: ret.createdAt ? new Date(ret.createdAt).toISOString().slice(0, 10) : '',
   }),
 });
